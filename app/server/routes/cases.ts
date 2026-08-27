@@ -1,4 +1,6 @@
 import type { Application } from 'express';
+import { sql } from 'drizzle-orm';
+import express from 'express';
 import {
   getOpenFlag,
   getPayment,
@@ -10,6 +12,8 @@ import {
   type RiskLevel,
 } from '../db/queries/index.js';
 import type { AppDb } from '../db/index.js';
+import { getCurrentUserEmail } from '../lib/user.js';
+import { approveCaseAction } from '../workflow/store.js';
 
 /**
  * Payment-integrity read routes — the pre-disbursement flagged-payment queue,
@@ -76,6 +80,38 @@ export function registerCaseRoutes(app: Application, deps: Deps): void {
     });
     res.json(rows);
   });
+
+  app.get('/api/payments/source-status', async (_req, res) => {
+    const result = await db.execute(sql`
+      SELECT source_name, fingerprint, row_count, observed_at
+      FROM workflow.source_refresh_state
+      WHERE source_name = 'payment_position'
+    `);
+    res.json({
+      mode:
+        process.env.MANAGED_SYNC_ENABLED === '1'
+          ? 'managed_synced_table'
+          : 'local_mirror',
+      source:
+        process.env.MANAGED_SYNC_ENABLED === '1'
+          ? 'readonly.payment_position'
+          : 'app.payment_position',
+      freshness: result.rows[0] ?? null,
+    });
+  });
+
+  app.post(
+    '/api/case-actions/:proposalId/approve',
+    express.json(),
+    async (req, res) => {
+      const result = await approveCaseAction(
+        db,
+        getCurrentUserEmail(req),
+        req.params.proposalId,
+      );
+      res.json(result);
+    },
+  );
 
   // --- GET /api/payments/:paymentId (detail — flag + recommendation + actions)
   app.get('/api/payments/:paymentId', async (req, res) => {

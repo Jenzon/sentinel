@@ -12,7 +12,7 @@ import {
 } from 'drizzle-orm/pg-core';
 
 /**
- * Lakebase schema, under `app.*` — Sentinel Payment Integrity.
+ * Lakebase schemas for Sentinel Payment Integrity.
  *
  * Three groups (this is the Build-1 answer key: synced READ-ONLY mirrors +
  * ONE writable operational table):
@@ -20,14 +20,10 @@ import {
  *                      Every use case has chat. The `thinking` + `error`
  *                      jsonb/text columns on `messages` make conversations
  *                      reload-safe with full reasoning trails preserved.
- *   2. Synced mirror   (payment_position, open_queue,
- *                      disposition_recommendations) — READ-ONLY copies of the
- *                      Gold Delta tables that `db/sync.ts` pulls at boot.
- *                      In production these are Lakebase Synced Tables (the
- *                      manual sync is the demo stand-in). The app SELECTs
- *                      from them for sub-ms per-payment reads; never writes.
- *   3. Write-surface   `case_actions` — the ONLY table the app writes.
- *                      UC synced table is read-only in Postgres, so the
+ *   2. Synced source   production reads use managed tables in `readonly`.
+ *                      The legacy app mirrors below are local-only fixtures.
+ *   3. Write-surface   `workflow.case_actions` and workflow events.
+ *                      Managed synced tables are read-only in Postgres, so the
  *                      Act layer records approved dispositions here.
  *                      Append-only `audit_trail` JSONB makes each action
  *                      row a standalone timeline the drawer Activity tab
@@ -38,6 +34,7 @@ import {
  * transactional writes while the analytics layer still queries Delta.
  */
 export const appSchema = pgSchema('app');
+export const workflowSchema = pgSchema('workflow');
 
 // ============================================================================
 // Chat state
@@ -231,7 +228,7 @@ export const dispositionRecommendations = appSchema.table(
 // each row a standalone timeline for the drawer.
 // ============================================================================
 
-export const caseActions = appSchema.table(
+export const caseActions = workflowSchema.table(
   'case_actions',
   {
     id: uuid('id').primaryKey().defaultRandom(),
@@ -248,7 +245,7 @@ export const caseActions = appSchema.table(
       enum: ['proposed', 'approved', 'executed', 'overridden'],
     })
       .notNull()
-      .default('approved'),
+      .default('proposed'),
     // OBO-stamped viewing user's email.
     approvedBy: text('approved_by'),
     reviewedByRole: text('reviewed_by_role'),
@@ -257,12 +254,43 @@ export const caseActions = appSchema.table(
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
   },
   (t) => [
     index('case_actions_payment_idx').on(t.paymentId, t.signalType),
     index('case_actions_created_idx').on(t.createdAt),
   ],
+);
+
+export const workflowEvents = workflowSchema.table(
+  'workflow_events',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    caseActionId: uuid('case_action_id'),
+    paymentId: text('payment_id'),
+    eventType: text('event_type').notNull(),
+    actorEmail: text('actor_email').notNull(),
+    details: jsonb('details').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index('workflow_events_payment_idx').on(t.paymentId, t.createdAt)],
+);
+
+export const sourceRefreshState = workflowSchema.table(
+  'source_refresh_state',
+  {
+    sourceName: text('source_name').primaryKey(),
+    fingerprint: text('fingerprint').notNull(),
+    rowCount: integer('row_count').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
 );
 
 // ============================================================================

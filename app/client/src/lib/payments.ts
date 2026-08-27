@@ -44,6 +44,25 @@ export async function fetchQueueSummary(): Promise<QueueSummary> {
   return res.json();
 }
 
+export type SourceStatus = {
+  mode: 'managed_synced_table' | 'local_mirror';
+  source: string;
+  freshness: {
+    source_name: string;
+    fingerprint: string;
+    row_count: number;
+    observed_at: string;
+  } | null;
+};
+
+export async function fetchSourceStatus(): Promise<SourceStatus> {
+  const res = await okOrThrow(
+    await fetch('/api/payments/source-status'),
+    '/api/payments/source-status',
+  );
+  return res.json();
+}
+
 export async function fetchProgramBreakdown(
   filters: { risk?: RiskLevel } = {},
 ): Promise<ProgramBucket[]> {
@@ -62,6 +81,16 @@ export async function fetchPayment(paymentId: string): Promise<PaymentDetail> {
     `/api/payments/${paymentId}`,
   );
   return res.json();
+}
+
+export async function approveCaseAction(proposalId: string): Promise<void> {
+  await okOrThrow(
+    await fetch(
+      `/api/case-actions/${encodeURIComponent(proposalId)}/approve`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' } },
+    ),
+    `/api/case-actions/${proposalId}/approve`,
+  );
 }
 
 export async function fetchProgramPayments(

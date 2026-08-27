@@ -18,7 +18,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Sparkles, ArrowRight } from 'lucide-react';
-import { fetchPayments, fetchQueueSummary } from '@/lib/payments';
+import {
+  fetchPayments,
+  fetchQueueSummary,
+  fetchSourceStatus,
+  type SourceStatus,
+} from '@/lib/payments';
 import { useSession } from '@/lib/api';
 import { dataMutated } from '@/lib/events';
 import { dockController } from '@/chat/dockController';
@@ -76,6 +81,7 @@ export function OperationsView() {
 
   const [rows, setRows] = useState<PaymentRow[]>([]);
   const [summary, setSummary] = useState<QueueSummary | null>(null);
+  const [sourceStatus, setSourceStatus] = useState<SourceStatus | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +92,7 @@ export function OperationsView() {
     try {
       const riskParam: RiskLevel | undefined =
         filter === 'high' || filter === 'moderate' ? filter : undefined;
-      const [list, sum] = await Promise.all([
+      const [list, sum, source] = await Promise.all([
         fetchPayments({
           statusGroup: 'all',
           risk: riskParam,
@@ -95,9 +101,11 @@ export function OperationsView() {
           sort,
         }),
         fetchQueueSummary(),
+        fetchSourceStatus(),
       ]);
       setRows(list);
       setSummary(sum);
+      setSourceStatus(source);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -154,6 +162,24 @@ export function OperationsView() {
               likely-improper ones for verification, refer the worst to
               investigation, and release the clean ones so beneficiaries aren't delayed.
             </p>
+            {sourceStatus && (
+              <div className="text-xs text-muted-foreground flex flex-wrap gap-x-2">
+                <span className="font-medium text-foreground">
+                  {sourceStatus.mode === 'managed_synced_table'
+                    ? 'Managed Synced Table'
+                    : 'Local mirror'}
+                </span>
+                <span>· {sourceStatus.source}</span>
+                {sourceStatus.freshness && (
+                  <span>
+                    · {sourceStatus.freshness.row_count} rows · observed{' '}
+                    {new Date(
+                      sourceStatus.freshness.observed_at,
+                    ).toLocaleTimeString()}
+                  </span>
+                )}
+              </div>
+            )}
             {config?.assistantScript?.[0] && (
               <button
                 onClick={() =>

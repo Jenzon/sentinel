@@ -51,6 +51,13 @@ export async function syncFromDelta(
   cfg: DataConfig,
   opts: { forceIfAnyEmpty?: boolean } = {},
 ): Promise<void> {
+  if (process.env.LOCAL_MIRROR_SYNC !== '1') {
+    console.log(
+      '[sync] manual Delta copy disabled; using managed Lakebase Synced Tables',
+    );
+    return;
+  }
+
   const exists = await db.execute(
     sql`SELECT COUNT(*)::int AS n FROM app.payment_position`,
   );
@@ -327,12 +334,19 @@ function parseActionRanking(raw: string | null): ActionOption[] {
  * should look untouched.
  */
 export async function wipeMirroredTables(db: AppDb): Promise<void> {
+  if (process.env.LOCAL_MIRROR_SYNC !== '1') {
+    throw new Error(
+      'Reset is disabled while managed Synced Tables are active.',
+    );
+  }
   await db.transaction(async (tx) => {
     await tx.execute(sql`TRUNCATE TABLE app.feedback RESTART IDENTITY CASCADE`);
     await tx.execute(sql`TRUNCATE TABLE app.messages RESTART IDENTITY CASCADE`);
     await tx.execute(sql`TRUNCATE TABLE app.conversations RESTART IDENTITY CASCADE`);
     // The writable action table — the only place agent writes land.
-    await tx.execute(sql`TRUNCATE TABLE app.case_actions RESTART IDENTITY CASCADE`);
+    await tx.execute(
+      sql`TRUNCATE TABLE workflow.case_actions RESTART IDENTITY CASCADE`,
+    );
     // Read-only mirrors — re-pulled by syncFromDelta after this.
     await tx.execute(sql`TRUNCATE TABLE app.disposition_recommendations RESTART IDENTITY CASCADE`);
     await tx.execute(sql`TRUNCATE TABLE app.open_queue RESTART IDENTITY CASCADE`);

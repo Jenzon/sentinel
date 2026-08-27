@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { AppDb } from '../index.js';
 import type { AuditEntry, ActionOption } from '../schema.js';
+import { normalizeActionRanking } from '../../workflow/actions.js';
 
 export type { AuditEntry, ActionOption };
 
@@ -26,6 +27,38 @@ const asActionStatus = (v: string | null): ActionStatus | null =>
   v === 'proposed' || v === 'approved' || v === 'executed' || v === 'overridden'
     ? v
     : null;
+
+// Production compliance uses Databricks-managed Synced Tables in `readonly`.
+// The legacy `app` mirrors remain available only for explicit local fallback.
+const useManagedSync = process.env.MANAGED_SYNC_ENABLED === '1';
+const paymentTable = sql.raw(
+  useManagedSync ? 'readonly.payment_position' : 'app.payment_position',
+);
+const recommendationTable = sql.raw(
+  useManagedSync
+    ? 'readonly.disposition_recommendations'
+    : 'app.disposition_recommendations',
+);
+const paymentAmount = sql.raw(
+  useManagedSync ? 'p.payment_amount_usd' : 'p.payment_amount',
+);
+const paymentSignals = sql.raw(
+  useManagedSync ? 'p.signal_list::text' : 'p.signals',
+);
+const flagSignals = sql.raw(
+  useManagedSync ? 'p.signal_list::text' : 'p.signals',
+);
+const actionRanking = sql.raw(
+  useManagedSync ? 'dr.disposition_ranking' : 'dr.action_ranking',
+);
+const recommendedHoldHours = sql.raw(
+  useManagedSync ? 'NULL::integer' : 'dr.recommended_hold_hours',
+);
+const predictedCost = sql.raw(
+  useManagedSync
+    ? 'dr.predicted_recovery_usd - dr.predicted_net_value_usd'
+    : 'dr.predicted_cost_usd',
+);
 
 // ============================================================================
 // PaymentRow — the Operations queue's primary entity. Reads the synced
@@ -96,20 +129,21 @@ function toPaymentRow(r: PaymentSqlRow): PaymentRow {
 const PAYMENT_SELECT = sql`
   SELECT
     p.payment_id, p.program, p.state,
-    p.payment_amount AS payment_amount_usd, p.queue_date,
-    p.n_signals, p.signals, p.risk_level,
+    ${paymentAmount} AS payment_amount_usd, p.queue_date,
+    p.n_signals, ${paymentSignals} AS signals, p.risk_level,
     p.improper_payment_exposure_usd, p.projected_recovery_if_investigated_usd,
     dr.recommended_disposition,
     dr.confidence_score,
     la.action_type AS live_disposition,
     la.status AS action_status
-  FROM app.payment_position p
-  LEFT JOIN app.disposition_recommendations dr
+  FROM ${paymentTable} p
+  LEFT JOIN ${recommendationTable} dr
     ON dr.payment_id = p.payment_id
   LEFT JOIN LATERAL (
     SELECT a.action_type, a.status
-    FROM app.case_actions a
+    FROM workflow.case_actions a
     WHERE a.payment_id = p.payment_id
+      AND a.status IN ('approved', 'executed')
     ORDER BY a.created_at DESC
     LIMIT 1
   ) la ON true
@@ -191,10 +225,10 @@ export async function getOpenFlag(
   paymentId: string,
 ): Promise<OpenFlag | null> {
   const res = await db.execute(sql`
-    SELECT payment_id, n_signals, signal_list, risk_level,
+    SELECT p.payment_id, p.n_signals, ${flagSignals} AS signal_list, p.risk_level,
            improper_payment_exposure_usd
-    FROM app.open_queue
-    WHERE payment_id = ${paymentId}
+    FROM ${paymentTable} p
+    WHERE p.payment_id = ${paymentId}
     LIMIT 1
   `);
   const r = res.rows[0] as
@@ -223,9 +257,9 @@ export async function getOpenFlag(
  */
 export async function worstFlag(db: AppDb): Promise<OpenFlag | null> {
   const res = await db.execute(sql`
-    SELECT payment_id, n_signals, signal_list, risk_level,
+    SELECT p.payment_id, p.n_signals, ${flagSignals} AS signal_list, p.risk_level,
            improper_payment_exposure_usd
-    FROM app.open_queue
+    FROM ${paymentTable} p
     ORDER BY improper_payment_exposure_usd DESC NULLS LAST
     LIMIT 1
   `);
@@ -266,10 +300,13 @@ export async function getRecommendation(
   paymentId: string,
 ): Promise<DispositionRecommendation | null> {
   const res = await db.execute(sql`
-    SELECT payment_id, recommended_disposition, recommended_hold_hours,
-           predicted_recovery_usd, predicted_cost_usd, action_ranking
-    FROM app.disposition_recommendations
-    WHERE payment_id = ${paymentId}
+    SELECT dr.payment_id, dr.recommended_disposition,
+           ${recommendedHoldHours} AS recommended_hold_hours,
+           dr.predicted_recovery_usd,
+           ${predictedCost} AS predicted_cost_usd,
+           ${actionRanking} AS action_ranking
+    FROM ${recommendationTable} dr
+    WHERE dr.payment_id = ${paymentId}
     LIMIT 1
   `);
   const r = res.rows[0] as
@@ -290,7 +327,7 @@ export async function getRecommendation(
       r.recommended_hold_hours === null ? null : Number(r.recommended_hold_hours),
     predictedRecoveryUsd: num(r.predicted_recovery_usd),
     predictedCostUsd: num(r.predicted_cost_usd),
-    actionRanking: Array.isArray(r.action_ranking) ? r.action_ranking : [],
+    actionRanking: normalizeActionRanking(r.action_ranking),
   };
 }
 
@@ -351,7 +388,7 @@ export async function listActionsForPayment(
     SELECT id, payment_id, action_type, hold_duration_hours,
            drafted_request, predicted_recovery_usd, status, approved_by,
            audit_trail, created_at, decided_at
-    FROM app.case_actions
+    FROM workflow.case_actions
     WHERE payment_id = ${paymentId}
     ORDER BY created_at DESC
   `);
@@ -378,7 +415,9 @@ export type QueueSummary = {
 export async function queueSummary(db: AppDb): Promise<QueueSummary> {
   const res = await db.execute(sql`
     WITH acted AS (
-      SELECT DISTINCT payment_id FROM app.case_actions
+      SELECT DISTINCT payment_id
+      FROM workflow.case_actions
+      WHERE status IN ('approved', 'executed')
     )
     SELECT
       COALESCE(SUM(p.improper_payment_exposure_usd) FILTER (
@@ -392,9 +431,9 @@ export async function queueSummary(db: AppDb): Promise<QueueSummary> {
         WHERE a.payment_id IS NULL
           AND dr.recommended_disposition = 'refer_to_investigation'
       )::int AS refer_recommended_count
-    FROM app.payment_position p
+    FROM ${paymentTable} p
     LEFT JOIN acted a ON a.payment_id = p.payment_id
-    LEFT JOIN app.disposition_recommendations dr ON dr.payment_id = p.payment_id
+    LEFT JOIN ${recommendationTable} dr ON dr.payment_id = p.payment_id
   `);
   const r = (res.rows[0] ?? {}) as {
     improper_payment_exposure_usd: number | string;
@@ -434,7 +473,7 @@ export async function programBreakdown(
       COUNT(*)::int AS flagged_count,
       COALESCE(SUM(p.improper_payment_exposure_usd), 0)::float8 AS improper_payment_exposure_usd,
       MIN(CASE p.risk_level WHEN 'high' THEN 0 ELSE 1 END) AS worst_rank
-    FROM app.payment_position p
+    FROM ${paymentTable} p
     WHERE 1=1 ${whereRisk}
     GROUP BY p.program
     ORDER BY improper_payment_exposure_usd DESC
@@ -488,7 +527,7 @@ export async function recentActivity(
       a.hold_duration_hours,
       a.predicted_recovery_usd,
       a.drafted_request AS notes
-    FROM app.case_actions a
+    FROM workflow.case_actions a
     ORDER BY COALESCE(a.decided_at, a.created_at) DESC NULLS LAST
     LIMIT ${limit}
   `);
