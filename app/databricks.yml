@@ -1,0 +1,80 @@
+bundle:
+  name: sentinel-payment-integrity
+
+variables:
+  lakebase_project_id:
+    description: Existing Lakebase Autoscaling project ID.
+  lakebase_branch_id:
+    description: Development branch created from the project's default branch.
+    default: development
+  lakebase_catalog:
+    description: Unity Catalog name registered to the development database.
+    default: sentinel_lakebase_dev
+  source_catalog:
+    description: Catalog containing the governed Sentinel Gold tables.
+    default: sentinel_demo
+  source_schema:
+    description: Schema containing the governed Sentinel Gold tables.
+    default: sentinel
+  pipeline_storage_catalog:
+    description: Regular Unity Catalog catalog for synced-table pipeline metadata.
+    default: sentinel_demo
+  pipeline_storage_schema:
+    description: Regular Unity Catalog schema for synced-table pipeline metadata.
+    default: sentinel
+
+resources:
+  postgres_branches:
+    development:
+      parent: projects/${var.lakebase_project_id}
+      branch_id: ${var.lakebase_branch_id}
+      source_branch: projects/${var.lakebase_project_id}/branches/production
+      no_expiry: true
+
+  postgres_endpoints:
+    development_primary:
+      parent: ${resources.postgres_branches.development.name}
+      endpoint_id: primary
+      endpoint_type: ENDPOINT_TYPE_READ_WRITE
+      autoscaling_limit_min_cu: 0.5
+      autoscaling_limit_max_cu: 2
+      suspend_timeout_duration: 300s
+      replace_existing: true
+
+  postgres_catalogs:
+    development_database:
+      catalog_id: ${var.lakebase_catalog}
+      branch: ${resources.postgres_branches.development.name}
+      postgres_database: databricks_postgres
+
+  postgres_synced_tables:
+    payment_position:
+      synced_table_id: ${var.lakebase_catalog}.readonly.payment_position
+      branch: ${resources.postgres_branches.development.name}
+      postgres_database: databricks_postgres
+      source_table_full_name: ${var.source_catalog}.${var.source_schema}.gold_open_queue
+      primary_key_columns:
+        - payment_id
+      scheduling_policy: CONTINUOUS
+      create_database_objects_if_missing: true
+      new_pipeline_spec:
+        storage_catalog: ${var.pipeline_storage_catalog}
+        storage_schema: ${var.pipeline_storage_schema}
+
+    disposition_recommendations:
+      synced_table_id: ${var.lakebase_catalog}.readonly.disposition_recommendations
+      branch: ${resources.postgres_branches.development.name}
+      postgres_database: databricks_postgres
+      source_table_full_name: ${var.source_catalog}.${var.source_schema}.gold_disposition_recommendations
+      primary_key_columns:
+        - payment_id
+      scheduling_policy: CONTINUOUS
+      create_database_objects_if_missing: true
+      new_pipeline_spec:
+        storage_catalog: ${var.pipeline_storage_catalog}
+        storage_schema: ${var.pipeline_storage_schema}
+
+targets:
+  development:
+    default: true
+    mode: development

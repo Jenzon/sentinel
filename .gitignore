@@ -1,0 +1,39 @@
+# Uploaded review inputs
+Screenshot *.png
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node and generated build output
+node_modules/
+dist/
+client/dist/
+coverage/
+playwright-report/
+test-results/
+
+# Databricks and Terraform local state
+.databricks/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.lock.hcl
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Private challenge evidence
+submission1/
+submission2/
+submission1.zip
+submission2.zip
+
+# OS and editor files
+.DS_Store
+*.swp

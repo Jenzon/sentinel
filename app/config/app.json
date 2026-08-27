@@ -31,7 +31,7 @@
 
   // Embedded AI/BI dashboard (UUID). The Sentinel payment-integrity
   // validation dashboard. Empty → the /dashboard route + tile render inert.
-  "dashboardId": "${DASHBOARD_ID:01f19f90ed911070b65a7c7d061d7492}",
+  "dashboardId": "${DASHBOARD_ID:}",
 
   // Workspace resource IDs → deep-link URLs via /api/resources (PlatformDiagram
   // on /platform). Empty id → tile renders inert.
@@ -41,7 +41,7 @@
   "lakebaseProjectId": "${LAKEBASE_PROJECT_ID:}",
   "appUrl":            "${APP_URL:}",
   // The disposition ML model (UC-registered). The trainee builds it in Build 2.
-  "mlModelName":       "${DEMO_CATALOG:ai_demo_gen}.${DEMO_SCHEMA:sentinel_benefits}.disposition_recommender",
+  "mlModelName":       "${DEMO_CATALOG:sentinel_demo}.${DEMO_SCHEMA:sentinel}.disposition_recommender",
 
   // Delta source for boot-time Lakebase mirror (server/db/sync.ts). catalog +
   // schema from env; the table NAMES are the Sentinel Gold tables. Keep

@@ -37,10 +37,10 @@ env:
   # standard PG* vars from the postgres binding (PGHOST/PGDATABASE/PGUSER
   # /PGPORT/PGSSLMODE are auto-injected by the platform).
   - name: DATABRICKS_WAREHOUSE_ID
-    value: "70946dd4ca68be3a"
+    valueFrom: sql-warehouse
   - name: LAKEBASE_ENDPOINT
     valueFrom: postgres
   # Mirror DATABRICKS_WAREHOUSE_ID into WAREHOUSE_ID for config/app.json
   # placeholder resolution.
   - name: WAREHOUSE_ID
-    value: "70946dd4ca68be3a"
+    valueFrom: sql-warehouse
