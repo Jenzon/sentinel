@@ -40,6 +40,14 @@ env:
     valueFrom: sql-warehouse
   - name: LAKEBASE_ENDPOINT
     valueFrom: postgres
+  - name: GENIE_SPACE_ID
+    valueFrom: genie-space
+  - name: AGENT_RESPONSES_BASE_URL
+    value: "/ai-gateway/mlflow/v1/responses"
+  - name: AGENT_MODEL
+    value: "system.ai.gpt-5-4"
+  - name: MANAGED_SYNC_ENABLED
+    value: "1"
   # Mirror DATABRICKS_WAREHOUSE_ID into WAREHOUSE_ID for config/app.json
   # placeholder resolution.
   - name: WAREHOUSE_ID

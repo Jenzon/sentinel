@@ -20,10 +20,10 @@
   "masEndpointName": "${MAS_ENDPOINT_NAME:}",
   "genieSpaceId":    "${GENIE_SPACE_ID:}",
 
-  // Agent LLM. Needs the Responses API (openai/v1/responses). databricks-gpt-5-4
-  // is the baseline; a newer GPT endpoint with /responses enabled works too.
-  // Non-Responses models (Claude etc.) 400 BAD_REQUEST.
-  "agentModel": "databricks-gpt-5-4",
+  // Agent LLM and OpenAI-compatible Responses route. The default route is
+  // resolved against DATABRICKS_HOST, keeping workspace hosts out of source.
+  "agentModel":            "${AGENT_MODEL:system.ai.gpt-5-4}",
+  "agentResponsesBaseUrl": "${AGENT_RESPONSES_BASE_URL:/ai-gateway/mlflow/v1/responses}",
 
   // MLflow trace path. Empty → chat shows "Trace pending…". Auto-created at boot.
   "mlflowExperimentId": "",

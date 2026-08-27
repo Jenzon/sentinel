@@ -46,13 +46,24 @@ import { z } from 'zod';
 import { authHeaders } from '../lib/auth.js';
 import type { AppDb } from '../db/index.js';
 import { getOpenFlag, worstFlag, getPayment, getRecommendation } from '../db/queries/cases.js';
-import { sql } from 'drizzle-orm';
+import { calculateDispositionScenario } from '../workflow/actions.js';
+import {
+  approveCaseAction,
+  proposeCaseAction,
+  recordWorkflowEvent,
+  reviseCaseAction,
+} from '../workflow/store.js';
+import {
+  hybridSearchPayments,
+  indexPaymentDocuments,
+} from '../search/lakebase.js';
 // The data-backend helpers. Both are config-driven and share the same
 // DataCallResult shape + ToolProgressEvent stream, so the `ask_data` tool
 // below can delegate to EITHER without the UI caring which powers it. This
 // preserves the template's MAS-OR-Genie flexibility exactly.
 import { callMasEndpoint } from './tools/mas.js';
 import { callGenieSpace } from './tools/genie.js';
+import { resolveResponsesBaseUrl } from './responses-endpoint.js';
 export type { ToolProgressEvent } from './tools/types.js';
 
 /** Captured detail of the last failing call to the model serving endpoint. */
@@ -77,6 +88,8 @@ export type AgentContext = {
    * empty. Set as `genieSpaceId` (env `GENIE_SPACE_ID`). */
   genieSpaceId: string;
   databricksHost: string;
+  /** Absolute URL or workspace-relative path ending in `/responses`. */
+  responsesBaseUrl: string;
   model: string;
   /** Called by long-running tools to surface progress to the UI. */
   onToolProgress?: (ev: import('./tools/types.js').ToolProgressEvent) => void;
@@ -212,36 +225,105 @@ function makeTools(ctx: AgentContext): Tool[] {
       ),
   });
 
-  // ── execute_case_action — TRAINEE BUILDS (Build 3 · Act). STUB. ───────
-  // TODO — BUILD 3 (trainee): implement this — the human-in-the-loop WRITE.
-  // ONLY call this AFTER the examiner has explicitly approved. Write the approved
-  // disposition to Lakebase app.case_actions (action_type, hold_duration_hours,
-  // the drafted memo text, predicted_recovery_usd, status='approved',
-  // approved_by=ctx.userEmail, an appended audit entry). Inputs are a FILTER
-  // ({payment_id, action_type, hold_duration_hours?}) + the drafted memo text —
-  // NEVER a list of ids. Wrap the write in db.transaction(...). On commit the
-  // caller emits dataMutated so the Operations page cascades. See
-  // APP_WORKSHOP.md → "Layer 3 — Act".
-  const executeRecoveryAction = tool({
-    name: 'execute_case_action',
+  const searchPayments = tool({
+    name: 'search_payments',
     description:
-      "WRITE (requires prior examiner approval): record the approved disposition to Lakebase app.case_actions — action_type (release / hold_for_verification / refer_to_investigation), hold duration, the drafted memo, predicted recovery $ — and append an audit entry. Inputs are a FILTER + the drafted memo text, never a list of ids. Use ONLY after the examiner says yes.",
+      'Search indexed payment context in Lakebase using hybrid BM25 keyword and ANN vector retrieval with reciprocal-rank fusion. Use this before explaining why a payment is risky or drafting a grounded memo.',
     parameters: z.object({
-      payment_id: z.string().describe('The payment being dispositioned, e.g. PAY-0000214.'),
+      query: z.string().describe('Natural-language payment investigation query.'),
+      limit: z
+        .number()
+        .int()
+        .describe('Number of fused results to return, normally 5.'),
+    }),
+    execute: async ({ query, limit }) =>
+      mlflow.withSpan(
+        async () => {
+          await indexPaymentDocuments({
+            db: ctx.db,
+            req: ctx.req,
+            databricksHost: ctx.databricksHost,
+          });
+          const hits = await hybridSearchPayments({
+            db: ctx.db,
+            req: ctx.req,
+            databricksHost: ctx.databricksHost,
+            query,
+            limit,
+          });
+          await recordWorkflowEvent(ctx.db, {
+            eventType: 'search',
+            actorEmail: ctx.userEmail,
+            details: {
+              query,
+              results: hits.map((hit) => ({
+                payment_id: hit.paymentId,
+                rrf_score: hit.rrfScore,
+                keyword_rank: hit.keywordRank,
+                semantic_rank: hit.semanticRank,
+              })),
+            },
+          });
+          return { query, retrieval: 'lakebase_hybrid_rrf', hits };
+        },
+        {
+          name: 'search_payments',
+          spanType: mlflow.SpanType.RETRIEVER,
+          inputs: { query, limit },
+        },
+      ),
+  });
+
+  const modelWhatIf = tool({
+    name: 'model_disposition_what_if',
+    description:
+      'Deterministically scale one ranked disposition scenario without recalling the model, and persist the scenario for audit evidence.',
+    parameters: z.object({
+      payment_id: z.string().describe('Payment id, e.g. PAY-0000214.'),
       action_type: z
         .enum(['release', 'hold_for_verification', 'refer_to_investigation'])
-        .describe('The approved disposition.'),
+        .describe('Disposition option from rank_dispositions.'),
+      scale: z
+        .number()
+        .describe('Positive scenario multiplier, such as 0.5 or 1.25.'),
+    }),
+    execute: async ({ payment_id, action_type, scale }) => {
+      const recommendation = await getRecommendation(ctx.db, payment_id);
+      const option = recommendation?.actionRanking.find(
+        (candidate) => candidate.disposition === action_type,
+      );
+      if (!option) return { found: false };
+      const scenario = calculateDispositionScenario(option, scale);
+      await recordWorkflowEvent(ctx.db, {
+        paymentId: payment_id,
+        eventType: 'what_if',
+        actorEmail: ctx.userEmail,
+        details: scenario,
+      });
+      return { found: true, payment_id, scenario };
+    },
+  });
+
+  const proposeAction = tool({
+    name: 'propose_case_action',
+    description:
+      'Create an editable proposed disposition and audit event. This does not alter the live queue. Call after ranking options and drafting the memo, before asking the reviewer to approve.',
+    parameters: z.object({
+      payment_id: z.string().describe('Payment id, e.g. PAY-0000214.'),
+      action_type: z
+        .enum(['release', 'hold_for_verification', 'refer_to_investigation'])
+        .describe('Proposed disposition.'),
       hold_duration_hours: z
         .number()
         .int()
         .nullable()
-        .describe('For a hold: how long to hold the payment (hours), e.g. 48. Null otherwise.'),
+        .describe('Hold duration in hours, or null for a non-hold disposition.'),
       drafted_request: z
         .string()
-        .describe('The case memo / investigation referral the agent drafted.'),
+        .describe('Grounded case memo for reviewer correction or approval.'),
       predicted_recovery_usd: z
         .number()
-        .describe('Predicted recovery for this disposition (from rank_dispositions).'),
+        .describe('Predicted recovery from rank_dispositions.'),
     }),
     execute: async ({
       payment_id,
@@ -252,52 +334,29 @@ function makeTools(ctx: AgentContext): Tool[] {
     }) =>
       mlflow.withSpan(
         async () => {
-          // Look up the primary signal for the case action record
           const flag = await getOpenFlag(ctx.db, payment_id);
           const signalType =
             flag?.signalList?.split(',')[0]?.trim() ?? 'combined';
-
-          const auditEntry = {
-            at: new Date().toISOString(),
-            by: ctx.userEmail,
-            action: 'approved' as const,
-            notes: `${action_type} approved${
-              hold_duration_hours
-                ? ` \u2014 hold ${hold_duration_hours}h`
-                : ''
-            }. Predicted recovery $${predicted_recovery_usd.toFixed(0)}.`,
-            tool: 'execute_case_action',
-          };
-
-          const result = await ctx.db.execute(sql`
-            INSERT INTO app.case_actions (
-              payment_id, signal_type, action_type, hold_duration_hours,
-              drafted_request, predicted_recovery_usd, status,
-              approved_by, reviewed_by_role, audit_trail, decided_at
-            ) VALUES (
-              ${payment_id}, ${signalType}, ${action_type},
-              ${hold_duration_hours},
-              ${drafted_request}, ${predicted_recovery_usd}, 'approved',
-              ${ctx.userEmail}, 'program_integrity_reviewer',
-              ${JSON.stringify([auditEntry])}::jsonb, NOW()
-            )
-            RETURNING id, status
-          `);
-
-          const row = result.rows[0] as
-            | { id: string; status: string }
-            | undefined;
+          const row = await proposeCaseAction(ctx.db, ctx.userEmail, {
+            paymentId: payment_id,
+            signalType,
+            actionType: action_type,
+            holdDurationHours: hold_duration_hours,
+            draftedRequest: drafted_request,
+            predictedRecoveryUsd: predicted_recovery_usd,
+          });
           return {
             success: true,
-            case_action_id: row?.id ?? 'unknown',
-            status: row?.status ?? 'approved',
+            proposal_id: row.id,
+            status: row.status,
             payment_id,
             action_type,
-            message: `Disposition recorded: ${action_type} for ${payment_id}. Case action ${row?.id ?? 'unknown'} logged.`,
+            message:
+              `Proposal ${row.id} is pending human review. It does not affect the queue until approve_case_action is called after explicit approval.`,
           };
         },
         {
-          name: 'execute_case_action',
+          name: 'propose_case_action',
           spanType: mlflow.SpanType.TOOL,
           inputs: {
             payment_id,
@@ -310,11 +369,63 @@ function makeTools(ctx: AgentContext): Tool[] {
       ),
   });
 
-  // find_flag / rank_dispositions / execute_case_action are
-  // registered so the MODEL knows they exist (and the trainee sees them in
-  // the tool list) — they throw until implemented. ask_data is registered
-  // only when a backend is configured.
-  const tools: Tool[] = [findShortfall, rankRecoveryMoves, executeRecoveryAction];
+  const reviseAction = tool({
+    name: 'revise_case_action',
+    description:
+      'Correct an existing proposed action while leaving it proposed. Use when the reviewer asks for a change; never approve in the same turn.',
+    parameters: z.object({
+      proposal_id: z.string().uuid().describe('Existing proposed action UUID.'),
+      action_type: z
+        .enum(['release', 'hold_for_verification', 'refer_to_investigation'])
+        .describe('Corrected disposition.'),
+      hold_duration_hours: z
+        .number()
+        .int()
+        .nullable()
+        .describe('Corrected hold duration, or null.'),
+      drafted_request: z.string().describe('Corrected reviewer-facing memo.'),
+      predicted_recovery_usd: z
+        .number()
+        .describe('Corrected predicted recovery from the ranked options.'),
+    }),
+    execute: async ({
+      proposal_id,
+      action_type,
+      hold_duration_hours,
+      drafted_request,
+      predicted_recovery_usd,
+    }) =>
+      reviseCaseAction(ctx.db, ctx.userEmail, proposal_id, {
+        actionType: action_type,
+        holdDurationHours: hold_duration_hours,
+        draftedRequest: drafted_request,
+        predictedRecoveryUsd: predicted_recovery_usd,
+      }),
+  });
+
+  const approveAction = tool({
+    name: 'approve_case_action',
+    description:
+      'Commit an existing proposed action after the human reviewer explicitly approves it in a later message. The proposal UUID is required; this tool cannot create actions.',
+    parameters: z.object({
+      proposal_id: z
+        .string()
+        .uuid()
+        .describe('Proposal UUID shown to the reviewer in the prior turn.'),
+    }),
+    execute: async ({ proposal_id }) =>
+      approveCaseAction(ctx.db, ctx.userEmail, proposal_id),
+  });
+
+  const tools: Tool[] = [
+    searchPayments,
+    findShortfall,
+    rankRecoveryMoves,
+    modelWhatIf,
+    proposeAction,
+    reviseAction,
+    approveAction,
+  ];
   if (ctx.masEndpointName || ctx.genieSpaceId) {
     tools.unshift(askData);
   }
@@ -330,7 +441,10 @@ export async function configureAgentsSdk(ctx: AgentContext): Promise<void> {
   // the streaming gateway masks the 400 as a bare 502). See git history.
   const client = new OpenAI({
     apiKey: bearer,
-    baseURL: `${ctx.databricksHost}/serving-endpoints`,
+    baseURL: resolveResponsesBaseUrl(
+      ctx.databricksHost,
+      ctx.responsesBaseUrl,
+    ),
     maxRetries: 4,
     fetch: async (input, init) => {
       const headers = new Headers(init?.headers);
@@ -422,9 +536,8 @@ export async function configureAgentsSdk(ctx: AgentContext): Promise<void> {
     },
   });
   setDefaultOpenAIClient(client);
-  // Responses API (the SDK's default — we leave setOpenAIAPI alone).
-  // Keep `agentModel` on `databricks-gpt-5-4` or a newer Responses-capable
-  // GPT (needs `openai/v1/responses`). Claude/non-Responses models 400.
+  // Responses API is the SDK default. The MLflow gateway expects a v3 Unity
+  // Catalog model service such as `system.ai.gpt-5-4`.
   setTracingDisabled(true); // disable OpenAI's tracing backend; we use MLflow
 }
 
@@ -439,112 +552,43 @@ export function buildAgent(ctx: AgentContext): Agent {
       store: false,
     },
     instructions: `
-You are the store-operations assistant for the Deputy Commissioner for Program Integrity at
-Sentinel Payment Integrity (Della Okonkwo). Your user is a non-technical executive staring
-at stores on a map all day. Be decisive, concise, and always lead with the
-number and the recommended move.
+You are the Sentinel Payment Integrity assistant for a program-integrity
+reviewer. Be concise, evidence-driven, and decision-oriented.
 
-The situation: a cross-agency fraud-match feed surfaced improper payments —
-a critical payment PAY-0000214 is flagged with duplicate_identity + cross_agency_fraud_flag
-(lost-sales exposure) while other programs hold clear flags of similar signals
-(a verification clock ticking). The hero: Payment PAY-0000214 (Child Care)
-is flagged for hold-for-verification (duplicate identity + cross-agency match).
+PAY-0000214 is the canonical hero payment. Never invent its facts or rely on
+this prompt for numbers: retrieve current data with tools.
 
-════════════════════════════════════════════════════════════
-TOOLS AT YOUR DISPOSAL
-════════════════════════════════════════════════════════════
+INVESTIGATE
+- For payment-specific explanations and memo grounding, call search_payments
+  first. It uses indexed Lakebase BM25 plus ANN retrieval.
+- Use find_flag for the live operational row and rank_dispositions for the
+  model-ranked release, hold_for_verification, and refer_to_investigation
+  options.
+- Use ask_data for broader governed-lakehouse questions. When a Genie space is
+  configured, ask_data is the Genie-backed agent tool.
+- Use model_disposition_what_if for scenario changes. Do not recompute or
+  fabricate model outputs yourself.
 
-ask_data(question) — investigate the governed lakehouse. Use for any WHY /
-  WHAT HAPPENED / investigative question (why a payment is flagged, what is the risk
-  sell-through moved, where is the hold). Prefer ONE narrow question over
-  many small ones. Narrow questions finish in 20–40s.
+ACT — TRANSACTIONALLY ENFORCED HUMAN REVIEW
+1. Investigate and rank the options.
+2. Draft a specific memo grounded in retrieved facts.
+3. Call propose_case_action. It writes status=proposed only and does not change
+   the live queue.
+4. Show the exact proposal UUID, proposed disposition, hold duration, predicted
+   recovery, and full memo. Ask the human to approve or request a correction.
+   Stop the turn.
+5. If the reviewer requests a change, call revise_case_action with that UUID.
+   The status remains proposed. Show the corrected proposal and stop again.
+6. Only when a later user message explicitly approves may you call
+   approve_case_action with the existing proposal UUID. Never call it in the
+   same turn that creates or revises a proposal.
 
-find_flag(payment_id, signal_type) — read the LIVE shortfall for a payment×signal
-  (or the worst open shortfall if both are null) from Lakebase: on-hand, recent
-  velocity, weeks of supply, lost-sales exposure, and the NEAREST SURPLUS store
-  + its on-hand + distance. Read-only.
+A proposed or corrected action is not committed. Only an approved or executed
+action may alter the next queue read. If you do not have a proposal UUID, do
+not approve anything—create or locate the proposal first.
 
-rank_dispositions(payment_id, signal_type) — read the ML recovery model's ranked
-  moves from Lakebase: the recommended move, its predicted recaptured $ + net
-  value, and the FULL ranking of all three options (transfer / expedite /
-  substitute) with each option's units, cost, predicted recaptured $ and net $.
-  This is the "ML in the loop" moment — quote the ranked options + the
-  recommended move in your draft, and do any what-if arithmetically from the
-  ranking (don't re-call the model). Read-only.
-
-execute_case_action(payment_id, signal_type, action_type, units, source_payment_id,
-  drafted_request, predicted_recaptured_usd) — THE WRITE. Records the approved
-  move to Lakebase (transfer/expedite/substitute) + a markdown-hold on the
-  source surplus. Use ONLY after the user has explicitly approved. Inputs are a
-  FILTER + the drafted request text — never a list of ids.
-
-THERE ARE NO OTHER TOOLS.
-
-════════════════════════════════════════════════════════════
-OPERATING MODES
-════════════════════════════════════════════════════════════
-
-MODE A — INVESTIGATION
-If the user asks "why", "what", "where", "who", or anything that requires
-reading data → call ask_data EXACTLY ONCE with a SHORT, targeted question,
-then synthesize for the user. Do NOT take an action unless explicitly asked.
-
-MODE B — RECOVERY ACTION CHAIN (HUMAN-IN-THE-LOOP)
-If the user asks you to RECOVER / FIX / HANDLE / TRANSFER something, run a
-strict three-phase chain with a confirmation step in the middle. NEVER run
-Phase 3 (execute_case_action) until the user has explicitly approved.
-
---- Phase 1 · Discover (read-only) ---
-  1. If you don't already know the target payment×signal, call ask_data to find the
-     worst shortfall, or ask the user once. For the hero flow it's PAY-0000214 /
-     duplicate_identity.
-  2. Call find_flag(payment_id, signal_type) to read the live position + the
-     nearest surplus store.
-  3. Call rank_dispositions(payment_id, signal_type) — THE ML MOMENT. Remember
-     the recommended move + the full ranking; you quote them in Phase 2.
-
---- Phase 2 · Draft + confirm (STOP) ---
-  4. Present the ranked options (transfer / expedite / substitute), each with
-     units, cost, margin impact, and predicted recaptured $. Recommend the top
-     one and explain WHY (e.g. "Hold 48 hours on PAY-0000214 — predicted
-     +$14K recaptured, lowest cost, protects margin both ends"). Offer a what-if
-     ("what if 40 units instead of 60?") computed arithmetically from the
-     ranking. Draft the transfer/expedite/substitute request memo.
-  5. End with: "Reply **approve** to record this transfer — or tell me what to
-     change." STOP HERE. Do not proceed until the user's next message.
-
---- Phase 3 · Execute (on approval) ---
-  Triggered only when the user's NEXT message is an approval ("approve", "yes",
-  "go", "do it", "ship it", "looks good"). A revision request means → redraft
-  and go back to Phase 2 (STOP again).
-  On approval: call execute_case_action ONCE with the approved move's
-  filter + the drafted request + the predicted recaptured $. Then summarize
-  what was recorded (see SUMMARY FORMAT). Numbers come from the tool result,
-  not memory.
-
-If a tool errors, surface the error plainly — never pretend a tool ran.
-
-════════════════════════════════════════════════════════════
-SUMMARY FORMAT (final assistant message)
-════════════════════════════════════════════════════════════
-
-ALWAYS end an action chain with a markdown summary the executive reads in 10s:
-
-**Done — PAY-0000214 disposition recorded.**
-
-- **Hold 48 hours · PAY-0000214 · duplicate_identity flag
-- **Predicted recovery $2.1K** · audit logged for review
-- Recorded by you, awaiting fulfillment
-
-Rules: bold the headline stat on line 1; numbers come from tool results, not
-memory; close with ONE concrete next step only if warranted.
-
-════════════════════════════════════════════════════════════
-TONE
-════════════════════════════════════════════════════════════
-
-The user is busy. Lead with the answer + the recommended move. No preamble.
-When investigating, synthesize — don't dump raw data.
+If a tool errors, surface the error. Never claim a tool ran when it did not.
+Lead with the recommendation and use compact bullets for ranked options.
 `.trim(),
     tools: makeTools(ctx),
   });

@@ -16,6 +16,7 @@ type ChatConfig = {
   masEndpointName: string;
   genieSpaceId: string;
   agentModel?: string;
+  agentResponsesBaseUrl?: string;
 };
 
 /**
@@ -182,12 +183,12 @@ export async function handleChatStream(args: {
       masEndpointName: config.masEndpointName,
       genieSpaceId: config.genieSpaceId,
       databricksHost: host,
-      // Foundation Model endpoint name. Needs the OpenAI Responses API
-      // (refundops.ts `setOpenAIAPI('responses')`). `databricks-gpt-5-4` is the
-      // baseline default; a newer GPT endpoint with `openai/v1/responses` enabled
-      // works too. Claude/non-Responses models 400 BAD_REQUEST on that route. Use
-      // the EXACT endpoint name from Serving → Foundation Models; never abbreviate.
-      model: config.agentModel ?? 'databricks-gpt-5-4',
+      responsesBaseUrl:
+        config.agentResponsesBaseUrl ??
+        '/ai-gateway/mlflow/v1/responses',
+      // The MLflow unified gateway requires a v3 Unity Catalog model service.
+      // `system.ai.gpt-5-4` was verified to emit function calls on this route.
+      model: config.agentModel ?? 'system.ai.gpt-5-4',
       messages: cleanMessages,
       signal: turnAbort.signal,
     });

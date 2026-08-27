@@ -6,9 +6,12 @@
   "scripts": {
     "build": "echo 'Build deferred to app.yaml command'",
     "build:source": "tsdown -c tsdown.server.config.ts && cd client && ../node_modules/.bin/vite build",
+    "build:client": "cd client && ../node_modules/.bin/vite build",
     "db:generate": "drizzle-kit generate",
     "dev": "node --env-file-if-exists=.env dist/server.js",
-    "start": "node --env-file-if-exists=.env dist/server.js"
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "test": "node --experimental-strip-types --test server/**/*.test.ts",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit"
   },
   "dependencies": {
     "@databricks/appkit": "*",

@@ -73,6 +73,8 @@ import * as mlflow from 'mlflow-tracing';
 import { createDb } from './db/index.js';
 import { runMigrations } from './db/migrate.js';
 import { syncFromDelta } from './db/sync.js';
+import { refreshSourceFingerprint } from './db/freshness.js';
+import { setupLakebaseSearch } from './search/lakebase.js';
 import { ensureMlflowExperiment } from './lib/mlflow.js';
 
 import { registerConfigRoutes } from './routes/config.js';
@@ -121,6 +123,8 @@ type AppConfig = {
    * too. See `lib/mlflow.ts` for the bootstrap. */
   agentMlflowExperimentPath?: string;
   agentModel?: string;
+  /** Absolute URL or workspace-relative path to an OpenAI Responses route. */
+  agentResponsesBaseUrl?: string;
   dashboardId: string;
   /** Workspace resource ids/paths surfaced by /api/resources. Leave any
    * field empty to mark the corresponding tile inert (no deep-link).
@@ -181,6 +185,7 @@ const appConfigSchema = z
     mlflowExperimentId: z.string().optional(),
     agentMlflowExperimentPath: z.string().optional(),
     agentModel: z.string().optional(),
+    agentResponsesBaseUrl: z.string().optional(),
     dashboardId: z.string(),
     pipelineId: z.string().optional(),
     warehouseId: z.string().optional(),
@@ -492,6 +497,7 @@ await createApp({
       masEndpointName: appConfig.masEndpointName ?? '',
       genieSpaceId: appConfig.genieSpaceId ?? '',
       agentModel: appConfig.agentModel,
+      agentResponsesBaseUrl: appConfig.agentResponsesBaseUrl,
     },
   });
   registerCaseRoutes(app, { db });
@@ -601,10 +607,20 @@ migrationsReady = (async () => {
   try {
     await runMigrations(db);
     console.log(`[boot +${ms()}] Migrations up to date`);
+    const searchReady = await setupLakebaseSearch(db);
+    console.log(
+      `[boot +${ms()}] Lakebase Search ${searchReady ? 'ready' : 'awaiting project enablement'}`,
+    );
     if (appConfig.data) {
       await syncFromDelta(db, appConfig.data);
       console.log(`[boot +${ms()}] Delta sync done`);
     }
+    await refreshSourceFingerprint(db);
+    setInterval(() => {
+      void refreshSourceFingerprint(db).catch((error) => {
+        logErrorCompact('[source-refresh] fingerprint failed:', error);
+      });
+    }, 60_000).unref();
     migrationsDone = true;
   } catch (e) {
     // Real bug — the LLM customizing the template needs to act on this.

@@ -59,6 +59,7 @@ export async function streamAgentTurn(args: {
   masEndpointName: string;
   genieSpaceId: string;
   databricksHost: string;
+  responsesBaseUrl: string;
   model: string;
   messages: Msg[];
   /** Threaded into the Agents SDK so we can abort an in-flight run
@@ -121,6 +122,7 @@ export async function streamAgentTurn(args: {
       masEndpointName: args.masEndpointName,
       genieSpaceId: args.genieSpaceId,
       databricksHost: args.databricksHost,
+      responsesBaseUrl: args.responsesBaseUrl,
       model: args.model,
       modelError,
       // Forward sub-agent activity from the MAS tool (ask_data) live into

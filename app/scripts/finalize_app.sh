@@ -114,13 +114,16 @@ env_lines = [
     ("__VALUEFROM__DATABRICKS_WAREHOUSE_ID", "sql-warehouse"),
     ("__VALUEFROM__WAREHOUSE_ID", "sql-warehouse"),
     ("__VALUEFROM__LAKEBASE_ENDPOINT", "postgres"),
+    ("__VALUEFROM__GENIE_SPACE_ID", "genie-space"),
+    ("AGENT_RESPONSES_BASE_URL", "/ai-gateway/mlflow/v1/responses"),
+    ("AGENT_MODEL", "system.ai.gpt-5-4"),
+    ("MANAGED_SYNC_ENABLED", "1"),
     # plain values from the setup job's exit JSON
     ("DEMO_CATALOG", resources["catalog"]),
     ("DEMO_SCHEMA", resources["schema"]),
     ("DASHBOARD_ID", resources.get("dashboard_id", "")),
     ("PIPELINE_ID", resources.get("pipeline_id", "")),
     ("AGENT_MLFLOW_EXPERIMENT_PATH", resources.get("agent_mlflow_experiment_path", "")),
-    ("GENIE_SPACE_ID", resources.get("genie_space_id", "")),
     ("KA_ENDPOINT_NAME", resources.get("ka_endpoint_name", "")),
     ("MAS_ENDPOINT_NAME", resources.get("mas_endpoint_name", "")),
 ]

@@ -28,6 +28,7 @@ type Deps = {
     masEndpointName: string;
     genieSpaceId: string;
     agentModel?: string;
+    agentResponsesBaseUrl?: string;
   };
 };
 
