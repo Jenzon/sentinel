@@ -22,8 +22,63 @@ variables:
   pipeline_storage_schema:
     description: Regular Unity Catalog schema for synced-table pipeline metadata.
     default: sentinel
+  app_name:
+    description: Existing Databricks App name.
+    default: sentinel-benefits
+  warehouse_id:
+    description: SQL warehouse used for analytics and Genie.
+  genie_space_id:
+    description: Genie space exposed to the app's ask_data tool.
 
 resources:
+  jobs:
+    refresh_open_queue_sync:
+      name: Sentinel managed-sync source refresh
+      schedule:
+        quartz_cron_expression: "0 * * * * ?"
+        timezone_id: UTC
+        pause_status: UNPAUSED
+      tasks:
+        - task_key: refresh_open_queue_sync
+          sql_task:
+            warehouse_id: ${var.warehouse_id}
+            file:
+              path: ./config/queries/refresh_open_queue_sync.sql
+
+  apps:
+    sentinel:
+      name: ${var.app_name}
+      description: Sentinel Payment Integrity — pre-disbursement fraud prevention app
+      compute_size: MEDIUM
+      source_code_path: .
+      user_api_scopes:
+        - model-serving
+        - genie
+        - sql
+        - postgres
+        - ai-gateway
+        - catalog.catalogs:read
+        - catalog.schemas:read
+        - catalog.tables:read
+      resources:
+        - name: sql-warehouse
+          description: SQL warehouse for analytics and Genie queries
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: postgres
+          description: Development Lakebase database
+          postgres:
+            branch: ${resources.postgres_branches.development.name}
+            database: projects/${var.lakebase_project_id}/branches/${var.lakebase_branch_id}/databases/databricks-postgres
+            permission: CAN_CONNECT_AND_CREATE
+        - name: genie-space
+          description: Sentinel governed-data investigation agent
+          genie_space:
+            name: Sentinel Payment Integrity
+            space_id: ${var.genie_space_id}
+            permission: CAN_RUN
+
   postgres_branches:
     development:
       parent: projects/${var.lakebase_project_id}
@@ -49,10 +104,10 @@ resources:
 
   postgres_synced_tables:
     payment_position:
-      synced_table_id: ${var.lakebase_catalog}.readonly.payment_position
+      synced_table_id: ${resources.postgres_catalogs.development_database.catalog_id}.readonly.payment_position
       branch: ${resources.postgres_branches.development.name}
       postgres_database: databricks_postgres
-      source_table_full_name: ${var.source_catalog}.${var.source_schema}.gold_open_queue
+      source_table_full_name: ${var.source_catalog}.${var.source_schema}.gold_open_queue_sync
       primary_key_columns:
         - payment_id
       scheduling_policy: CONTINUOUS
@@ -62,7 +117,7 @@ resources:
         storage_schema: ${var.pipeline_storage_schema}
 
     disposition_recommendations:
-      synced_table_id: ${var.lakebase_catalog}.readonly.disposition_recommendations
+      synced_table_id: ${resources.postgres_catalogs.development_database.catalog_id}.readonly.disposition_recommendations
       branch: ${resources.postgres_branches.development.name}
       postgres_database: databricks_postgres
       source_table_full_name: ${var.source_catalog}.${var.source_schema}.gold_disposition_recommendations

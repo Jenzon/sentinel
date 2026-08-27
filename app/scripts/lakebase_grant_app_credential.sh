@@ -185,7 +185,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "$SP_ROLE";
 DO \$\$
 DECLARE s text;
 BEGIN
-  FOREACH s IN ARRAY ARRAY['app','appkit','drizzle'] LOOP
+  FOREACH s IN ARRAY ARRAY['app','appkit','drizzle','workflow','search'] LOOP
     IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = s) THEN
       BEGIN
         EXECUTE format('GRANT ALL ON SCHEMA %I TO %I', s, '$SP_ROLE');
@@ -196,6 +196,16 @@ BEGIN
       END;
     END IF;
   END LOOP;
+END \$\$;
+
+-- Managed Synced Tables are read-only to the app. Grant only the privileges
+-- required by the operational queue, fingerprint, and search indexer.
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'readonly') THEN
+    GRANT USAGE ON SCHEMA readonly TO "$SP_ROLE";
+    GRANT SELECT ON ALL TABLES IN SCHEMA readonly TO "$SP_ROLE";
+  END IF;
 END \$\$;
 EOF
 
