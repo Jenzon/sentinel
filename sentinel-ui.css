@@ -1,0 +1,243 @@
+/* ============================================================
+   SENTINEL UI — design system
+   Federal program-integrity look: ink-navy ground, "sentinel"
+   brass accent, governance teal, and separate risk semantics
+   (release green / hold amber / investigate red).
+
+   Fonts (add to <head>):
+   <link rel="preconnect" href="https://fonts.googleapis.com">
+   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+
+   Theme model (three states):
+   - bare :root                → light palette (default)
+   - @media (prefers-color-scheme:dark) guarded by :not([data-theme="light"])
+   - :root[data-theme="dark"]  → explicit dark (toggle wins)
+   The original pitch deck committed to DARK ONLY; this file ships
+   both so it can drive a real app. To force one look, drop the
+   other two blocks and keep painting bg/colors explicitly.
+   ============================================================ */
+
+:root{
+  /* type roles */
+  --font-display:"Archivo", system-ui, sans-serif;
+  --font-body:"Public Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* --- LIGHT palette (default) --- */
+  --bg:#f4f6f9;          /* page */
+  --surface:#ffffff;      /* raised panels */
+  --surface-2:#eaeef4;    /* cards / boxes */
+  --surface-3:#e0e6ef;    /* inner / hover / inputs */
+  --ink:#141d2b;          /* primary text */
+  --muted:#586275;        /* secondary text */
+  --faint:#8a94a5;        /* tertiary / captions / axis */
+  --line:#d2d9e4;         /* borders, hairlines */
+
+  --accent:#a96a12;       /* brass — marks, borders, active */
+  --accent-strong:#8a5510;/* brass emphasis TEXT on surface */
+  --govern:#0e7a72;       /* teal — governance plane */
+
+  /* risk semantics (NOT the accent) */
+  --rel:#2c8a5f;          /* release  (green)  */
+  --hold:#b17d17;         /* hold     (amber)  */
+  --inv:#bb3b2e;          /* investigate (red) */
+
+  --radius:14px;
+  --shadow:0 1px 2px rgba(20,29,43,.06), 0 8px 28px -14px rgba(20,29,43,.22);
+  color-scheme:light;
+}
+
+:root:not([data-theme="light"]){
+  @media (prefers-color-scheme:dark){
+    --bg:#090e15; --surface:#0f1620; --surface-2:#131c28; --surface-3:#1a2533;
+    --ink:#eef2f7; --muted:#9aa7b8; --faint:#5f6c7c; --line:#26333f;
+    --accent:#e6ac47; --accent-strong:#f4cd7c; --govern:#48c3b8;
+    --rel:#4fbf85; --hold:#e6ac47; --inv:#ec6a5a;
+    --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 34px -16px rgba(0,0,0,.7);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#090e15; --surface:#0f1620; --surface-2:#131c28; --surface-3:#1a2533;
+  --ink:#eef2f7; --muted:#9aa7b8; --faint:#5f6c7c; --line:#26333f;
+  --accent:#e6ac47; --accent-strong:#f4cd7c; --govern:#48c3b8;
+  --rel:#4fbf85; --hold:#e6ac47; --inv:#ec6a5a;
+  --shadow:0 1px 2px rgba(0,0,0,.4), 0 12px 34px -16px rgba(0,0,0,.7);
+  color-scheme:dark;
+}
+
+/* ============================================================
+   BASE
+   ============================================================ */
+*{box-sizing:border-box}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:var(--font-body); font-size:16px; line-height:1.6;
+  letter-spacing:-.005em; -webkit-font-smoothing:antialiased;
+}
+h1,h2,h3,h4{font-family:var(--font-display); margin:0; line-height:1.08; text-wrap:balance}
+h1{font-size:clamp(42px,8vw,84px); font-weight:800; letter-spacing:-.03em}
+h2{font-size:clamp(24px,3.4vw,34px); font-weight:700; letter-spacing:-.02em}
+h3{font-size:20px; font-weight:700}
+h4{font-size:17.5px; font-weight:700; letter-spacing:-.01em}
+a{color:var(--accent-strong)}
+em{font-style:normal; color:var(--accent-strong)}          /* accent inline emphasis */
+.mono{font-family:var(--font-mono)}
+
+/* uppercase mono label used above headings / on chips */
+.eyebrow{
+  font-family:var(--font-mono); font-size:12px; font-weight:500;
+  letter-spacing:.16em; text-transform:uppercase; color:var(--muted);
+}
+:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+
+/* ============================================================
+   LAYOUT HELPERS
+   ============================================================ */
+.container{max-width:1120px; margin:0 auto; padding:0 clamp(18px,4vw,40px)}
+.stack{display:flex; flex-direction:column; gap:16px}
+.cluster{display:flex; flex-wrap:wrap; gap:12px; align-items:center}
+.grid2{display:grid; grid-template-columns:1fr 1fr; gap:clamp(20px,4vw,48px); align-items:start}
+.grid-auto{display:grid; grid-template-columns:repeat(auto-fill,minmax(258px,1fr)); gap:14px}
+@media (max-width:760px){ .grid2{grid-template-columns:1fr} }
+
+/* ============================================================
+   BUTTONS
+   ============================================================ */
+.btn{
+  font-family:var(--font-body); font-size:13.5px; font-weight:600;
+  padding:9px 16px; border-radius:9px; border:1px solid var(--line);
+  background:var(--surface); color:var(--ink); cursor:pointer;
+  transition:border-color .2s, transform .15s;
+}
+.btn:hover{border-color:var(--muted)}
+.btn.primary{background:var(--hold); border-color:var(--hold); color:#211603}
+.btn.ghost{background:transparent}
+
+/* ============================================================
+   PILLS · CHIPS · TAGS   (mono, tinted with the token color)
+   ============================================================ */
+.pill{
+  font-family:var(--font-mono); font-size:11px; padding:5px 10px; border-radius:999px;
+  border:1px solid var(--line); color:var(--muted); background:var(--surface);
+}
+.pill.on{background:var(--accent); color:#1c1305; border-color:var(--accent); font-weight:600}
+
+/* risk pill — encode state in COLOR + FORM */
+.rp{display:inline-flex; font-family:var(--font-mono); font-size:10.5px; font-weight:600; padding:3px 9px; border-radius:999px}
+.rp.high{color:var(--inv);  background:color-mix(in srgb, var(--inv)  15%, transparent)}
+.rp.mod {color:var(--hold); background:color-mix(in srgb, var(--hold) 18%, transparent)}
+.rp.low {color:var(--rel);  background:color-mix(in srgb, var(--rel)  15%, transparent)}
+
+/* tiny category tag (e.g. "STRUCTURED AGENT") */
+.tag{font-family:var(--font-mono); font-size:10px; letter-spacing:.08em; font-weight:600; padding:2px 7px; border-radius:5px}
+
+/* ============================================================
+   KPI TILES
+   ============================================================ */
+.kpis{display:grid; grid-template-columns:repeat(3,1fr); gap:12px}
+.kpi{border:1px solid var(--line); border-radius:12px; padding:14px 16px; background:var(--surface)}
+.kpi .v{font-family:var(--font-display); font-weight:800; font-size:24px; letter-spacing:-.01em; font-variant-numeric:tabular-nums}
+.kpi .l{font-size:12px; color:var(--muted); margin-top:1px}
+.kpi.alert .v{color:var(--inv)}
+@media (max-width:760px){ .kpis{grid-template-columns:1fr 1fr} }
+
+/* ============================================================
+   DATA TABLE
+   ============================================================ */
+table.q{width:100%; border-collapse:collapse; font-size:13.5px}
+table.q th{
+  text-align:left; font-family:var(--font-mono); font-size:10.5px; letter-spacing:.05em;
+  text-transform:uppercase; color:var(--faint); font-weight:500; padding:8px 10px;
+  border-bottom:1px solid var(--line);
+}
+table.q td{padding:11px 10px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums}
+table.q tbody tr:last-child td{border-bottom:0}
+table.q .id{font-family:var(--font-mono); font-size:12.5px}
+table.q tr.hi{background:color-mix(in srgb, var(--inv) 10%, transparent)}   /* flagged row */
+table.q tr.rowflag td:first-child{box-shadow:inset 3px 0 0 var(--inv)}      /* severity stripe */
+
+/* ============================================================
+   CARDS  (generic + ranked "disposition" cards)
+   ============================================================ */
+.card{
+  background:var(--surface); border:1px solid var(--line); border-radius:14px;
+  padding:18px; display:flex; flex-direction:column; gap:7px;
+  transition:border-color .2s, transform .2s;
+}
+.card:hover{border-color:var(--muted); transform:translateY(-2px)}
+.card .kick{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.08em; color:var(--faint)}
+.card p{margin:0; font-size:14px; color:var(--muted); line-height:1.5}
+
+/* disposition row: label left, metric right; recommended one is emphasized */
+.dcard{display:flex; justify-content:space-between; align-items:center; gap:12px; border:1px solid var(--line); border-radius:10px; padding:9px 13px; font-size:13.5px}
+.dcard .lft{display:flex; align-items:center; gap:9px}
+.dcard .rec{font-family:var(--font-mono); font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap}
+.dcard.rel  .tag{color:var(--rel);  background:color-mix(in srgb, var(--rel)  15%, transparent)}
+.dcard.inv  .tag{color:var(--inv);  background:color-mix(in srgb, var(--inv)  15%, transparent)}
+.dcard.rel{border-color:color-mix(in srgb, var(--rel) 30%, var(--line))}
+.dcard.inv{border-color:color-mix(in srgb, var(--inv) 30%, var(--line))}
+.dcard.hold{border:2px solid var(--hold); background:color-mix(in srgb, var(--hold) 9%, transparent)}   /* recommended */
+.dcard.hold .tag{color:var(--hold); background:color-mix(in srgb, var(--hold) 20%, transparent)}
+
+/* governance footnote line */
+.gwtag{font-family:var(--font-mono); font-size:11px; color:var(--accent-strong); display:flex; align-items:center; gap:7px}
+
+/* ============================================================
+   CHAT DOCK  (assistant)
+   ============================================================ */
+.chat{display:grid; gap:11px; align-content:start}
+.bubble{border-radius:13px; padding:12px 15px; font-size:14px; line-height:1.5}
+.bubble.user{background:var(--accent); color:#1c1305; justify-self:end; border-bottom-right-radius:4px; max-width:90%; font-weight:500}
+.bubble.ai{background:var(--surface-2); border:1px solid var(--line); border-bottom-left-radius:4px}
+.bubble.ai b{color:var(--ink)}
+.draft{margin-top:12px; border:1px dashed var(--line); border-radius:10px; padding:12px 14px; font-size:13px; color:var(--muted); line-height:1.5}
+.draft .dh{font-family:var(--font-mono); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--faint); margin-bottom:6px}
+
+/* ============================================================
+   DEVICE / BROWSER FRAME  (wrap any screen mockup)
+   ============================================================ */
+.device{border:1px solid var(--line); border-radius:16px; overflow:hidden; background:var(--surface); box-shadow:var(--shadow)}
+.device .mbar{display:flex; align-items:center; gap:8px; padding:12px 15px; background:var(--surface-2); border-bottom:1px solid var(--line)}
+.device .mbar .dot{width:11px; height:11px; border-radius:50%}
+.device .mbar .u{margin-left:10px; font-family:var(--font-mono); font-size:11.5px; color:var(--muted)}
+.device .mbody{padding:20px}
+
+/* ============================================================
+   DIAGRAM PRIMITIVES  (style inline <svg> children via classes)
+   Convention: solid accent stroke = AI/model call (via gateway);
+   thin faint stroke = data/SQL. Two governance bands: brass=AI,
+   teal=data. Define <marker> arrowheads per-svg.
+   ============================================================ */
+.figframe{background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:clamp(14px,2.4vw,26px); box-shadow:var(--shadow); overflow-x:auto}
+.figframe svg{display:block; width:100%; height:auto; min-width:640px}
+
+.d-box   {fill:var(--surface);   stroke:var(--line); stroke-width:1.4}
+.d-box2  {fill:var(--surface-2); stroke:var(--line); stroke-width:1.4}
+.d-title {font-family:var(--font-display); font-weight:700; fill:var(--ink); font-size:14.5px}
+.d-sub   {font-family:var(--font-body); fill:var(--muted); font-size:11.5px}
+.d-rail  {font-family:var(--font-mono); fill:var(--faint); font-size:11px; letter-spacing:.14em}
+.d-tag   {font-family:var(--font-mono); font-size:9.5px; letter-spacing:.11em; font-weight:500}
+.alab    {font-family:var(--font-mono); font-size:10px; fill:var(--muted)}          /* arrow label */
+.band-ai {fill:var(--accent); fill-opacity:.10; stroke:var(--accent); stroke-width:1.4}
+.band-gov{fill:var(--govern); fill-opacity:.11; stroke:var(--govern); stroke-width:1.4}
+.t-ai    {fill:var(--accent-strong); font-family:var(--font-display); font-weight:700; font-size:15px}
+.t-gov   {fill:var(--govern); font-family:var(--font-display); font-weight:700; font-size:15px}
+.flow-data{stroke:var(--faint);  stroke-width:1.6; fill:none}   /* data / SQL */
+.flow-ai  {stroke:var(--accent); stroke-width:2.4; fill:none}   /* AI / model call */
+
+/* diagram legend */
+.legend{display:flex; flex-wrap:wrap; gap:16px 24px; margin-top:16px; padding-top:16px; border-top:1px solid var(--line)}
+.lg{display:flex; align-items:center; gap:9px; font-size:12.5px; color:var(--muted)}
+.lg .sw{width:26px; height:0}
+.lg .sw.ai{border-top:2.5px solid var(--accent)}
+.lg .sw.data{border-top:1.6px solid var(--faint)}
+
+/* ============================================================
+   ILLUSTRATIONS  (warm raster art on the cool UI)
+   ============================================================ */
+.shot{display:block; width:100%; height:auto; border-radius:16px; border:1px solid var(--line);
+  box-shadow:0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent), 0 34px 80px -38px rgba(0,0,0,.55)}
+
+@media (prefers-reduced-motion:reduce){ *{transition:none !important; animation:none !important} }
